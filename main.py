@@ -1,5 +1,6 @@
 import os
 import html
+from datetime import datetime, timezone
 from typing import Optional, List, Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -76,7 +77,8 @@ class NoteItem(BaseModel):
 @app.get("/media/usuario/{user_id}")
 async def obtener_biblioteca(user_id: str):
     try:
-        res = supabase.table("media_items").select("*").eq("user_id", user_id).order("updated_at", desc=True).execute()
+        consulta = supabase.table("media_items").select("*").eq("user_id", user_id)
+        res = consulta.order("updated_at", desc=True, nullsfirst=False).order("id").execute()
         return {"datos": res.data}
     except Exception as e:
         print(f"Error en GET media_items: {e}")
@@ -85,7 +87,9 @@ async def obtener_biblioteca(user_id: str):
 @app.post("/media/")
 async def crear_contenido(item: MediaItem):
     try:
-        res = supabase.table("media_items").insert(item.dict()).execute()
+        datos = item.dict()
+        datos["updated_at"] = datetime.now(timezone.utc).isoformat()
+        res = supabase.table("media_items").insert(datos).execute()
         return {"mensaje": "Contenido creado", "datos": res.data}
     except Exception as e:
         print(f"Error en POST media_items: {e}")
@@ -95,13 +99,14 @@ async def crear_contenido(item: MediaItem):
 async def actualizar_contenido(item_id: str, item: MediaItem):
     try:
         datos = {k: v for k, v in item.dict().items() if v is not None}
-        # Nota: updated_at se suele manejar en Supabase con triggers, 
-        # pero esto asegura que se marque el cambio
+        datos["updated_at"] = datetime.now(timezone.utc).isoformat()
         res = supabase.table("media_items").update(datos).eq("id", item_id).execute()
-        return {"mensaje": "Actualizado", "datos": res.data}
     except Exception as e:
         print(f"Error en PUT media_items: {e}")
         raise HTTPException(status_code=400, detail=str(e))
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+    return {"mensaje": "Actualizado", "datos": res.data}
 
 @app.delete("/media/{item_id}")
 async def borrar_contenido(item_id: str):
