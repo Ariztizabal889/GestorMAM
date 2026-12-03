@@ -135,11 +135,13 @@
         </div>
     </div>
 
+    <script src="orden-biblioteca.js"></script>
     <script>
         const API_URL = "https://gestormam.onrender.com";
         const USER_ID = localStorage.getItem('user_id');
         const ITEM_ID = new URLSearchParams(window.location.search).get('id');
         let itemActual = null;
+        let ultimoGuardado = Promise.resolve();
 
         if (!USER_ID || !ITEM_ID) window.location.href = 'index.html';
         if (localStorage.getItem('theme') === 'dark') document.documentElement.classList.add('dark');
@@ -157,10 +159,6 @@
                 const data = await res.json();
                 itemActual = data.datos.find(i => i.id === ITEM_ID);
                 if (!itemActual) return window.location.href = 'index.html';
-
-                if (typeof itemActual.total_episodes !== 'object' || itemActual.total_episodes === null) {
-                    itemActual.total_episodes = { "1": itemActual.total_episodes || 12 };
-                }
 
                 document.getElementById('header-title').textContent = itemActual.title;
                 document.getElementById('item-title').textContent = itemActual.title;
@@ -198,15 +196,12 @@
             // No guardamos automáticamente para dejar que el usuario use los botones varias veces antes de confirmar
         }
 
-        function actualizarPaginaLibro() {
-            const pag = parseInt(document.getElementById('current_page').value) || 0;
-            itemActual.current_page = pag;
-            if(itemActual.status === 'pendiente' && pag > 0) { 
-                itemActual.status = 'viendo'; 
-                document.getElementById('status').value = 'viendo'; 
-            }
+        async function actualizarPaginaLibro() {
+            const pagina = Number(document.getElementById('current_page').value);
+            const estado = pagina > 0 && itemActual.status === 'pendiente' ? 'viendo' : itemActual.status;
+            await guardarEnBackend({ current_page: pagina, status: estado });
+            document.getElementById('status').value = itemActual.status;
             actualizarBarraLibro();
-            guardarEnBackend({ current_page: pag, status: itemActual.status });
         }
 
         function actualizarBarraLibro() {
@@ -239,20 +234,37 @@
             dibujarCuadricula();
         }
 
-        async function guardarEnBackend(datos) {
-            const fullData = { ...itemActual, ...datos, user_id: USER_ID };
-            await fetch(`${API_URL}/media/${ITEM_ID}`, { 
-                method: 'PUT', headers: {'Content-Type': 'application/json'}, 
-                body: JSON.stringify(fullData) 
+        function guardarEnBackend(datos) {
+            // La última selección debe persistir aunque se pulsen varios capítulos seguidos.
+            ultimoGuardado = ultimoGuardado.then(async () => {
+                try {
+                    const res = await fetch(`${API_URL}/media/${ITEM_ID}`, {
+                        method: 'PUT', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ ...itemActual, ...datos, user_id: USER_ID })
+                    });
+                    if (!res.ok) throw new Error('Error al actualizar');
+                    activarActividadSiCambioCapitulo(USER_ID, itemActual, datos);
+                    Object.assign(itemActual, datos);
+                    mostrarToast('Sincronizado');
+                    return true;
+                } catch {
+                    mostrarToast('No se pudo guardar. Puedes reintentarlo.');
+                    return false;
+                }
             });
-            mostrarToast("Sincronizado");
+            return ultimoGuardado;
+        }
+
+        function episodiosDeTemporada(temporada) {
+            const totales = itemActual.total_episodes;
+            return typeof totales === 'object' && totales !== null ? totales[temporada] : (Number(temporada) === 1 ? totales : null);
         }
 
         function dibujarCuadricula() {
             const cont = document.getElementById('cuadricula-episodios'); 
             cont.innerHTML = "";
             const tempVisual = document.getElementById('current_season').value;
-            const totalEpsEstaTemp = itemActual.total_episodes[tempVisual] || 12;
+            const totalEpsEstaTemp = episodiosDeTemporada(tempVisual) || 12;
 
             for (let i = 1; i <= totalEpsEstaTemp; i++) {
                 const btn = document.createElement('button');
@@ -265,18 +277,21 @@
                 
                 btn.innerHTML = visto ? `✓ ${i}` : i;
                 
-                btn.onclick = () => {
-                    itemActual.current_episode = i;
-                    itemActual.current_season = parseInt(tempVisual);
-                    if(itemActual.status === 'pendiente') { itemActual.status = 'viendo'; document.getElementById('status').value = 'viendo'; }
-                    dibujarCuadricula();
-                    guardarEnBackend({ current_episode: i, current_season: itemActual.current_season, status: itemActual.status });
+                btn.onclick = async () => {
+                    const estado = itemActual.status === 'pendiente' ? 'viendo' : itemActual.status;
+                    if (await guardarEnBackend({ current_episode: i, current_season: Number(tempVisual), status: estado })) {
+                        document.getElementById('status').value = itemActual.status;
+                        dibujarCuadricula();
+                    }
                 };
                 cont.appendChild(btn);
             }
         }
 
-        function actualizarEstado() { itemActual.status = document.getElementById('status').value; guardarEnBackend({ status: itemActual.status }); }
+        async function actualizarEstado() {
+            await guardarEnBackend({ status: document.getElementById('status').value });
+            document.getElementById('status').value = itemActual.status;
+        }
 
         function abrirModalEdicion() {
             const tempVisual = document.getElementById('current_season').value;
@@ -288,7 +303,7 @@
             document.getElementById('edit-libros-fields').classList.toggle('hidden', !esLibro);
             if (esVideo) {
                 document.getElementById('edit-total-seasons').value = itemActual.total_seasons || 1;
-                document.getElementById('edit-total-episodes').value = itemActual.total_episodes[tempVisual] || 12;
+                document.getElementById('edit-total-episodes').value = episodiosDeTemporada(tempVisual) ?? '';
             }
             if (esLibro) document.getElementById('edit-total-pages').value = itemActual.total_pages || '';
             document.getElementById('modal-editar').classList.remove('hidden');
@@ -301,17 +316,21 @@
             const tempVisual = document.getElementById('current_season').value;
             const nuevosEps = parseInt(document.getElementById('edit-total-episodes').value);
             const nuevasTemps = parseInt(document.getElementById('edit-total-seasons').value) || 1;
-            itemActual.total_episodes[tempVisual] = nuevosEps;
-            itemActual.total_seasons = nuevasTemps;
-
             const nuevosDatos = {
                 title: document.getElementById('edit-title').value,
-                cover_image_url: document.getElementById('edit-cover-url').value || null,
-                total_seasons: nuevasTemps,
-                total_episodes: itemActual.total_episodes,
-                total_pages: parseInt(document.getElementById('edit-total-pages').value) || null
+                cover_image_url: document.getElementById('edit-cover-url').value || null
             };
-            await guardarEnBackend(nuevosDatos);
+            if (itemActual.media_type === 'Serie' || itemActual.media_type === 'Anime') {
+                nuevosDatos.total_seasons = nuevasTemps;
+                if (Number.isFinite(nuevosEps) && nuevosEps !== episodiosDeTemporada(tempVisual)) {
+                    const totales = itemActual.total_episodes;
+                    const porTemporada = typeof totales === 'object' && totales !== null ? totales : { '1': totales };
+                    nuevosDatos.total_episodes = { ...porTemporada, [tempVisual]: nuevosEps };
+                }
+            } else if (itemActual.media_type === 'Libro') {
+                nuevosDatos.total_pages = parseInt(document.getElementById('edit-total-pages').value) || null;
+            }
+            if (!await guardarEnBackend(nuevosDatos)) return;
             cerrarModalEdicion();
             document.getElementById('current_season').max = nuevasTemps;
             document.getElementById('max-seasons-label').textContent = nuevasTemps;

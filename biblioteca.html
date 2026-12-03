@@ -49,6 +49,18 @@
             <input type="text" id="search-input" onkeyup="buscarEnBiblioteca()" 
                 placeholder="¿Qué quieres ver o leer hoy?..." 
                 class="w-full bg-white dark:bg-slate-900 p-6 rounded-[2rem] shadow-xl border-none outline-none focus:ring-4 focus:ring-blue-500/20 text-lg font-bold transition-all">
+            <div class="mt-4 space-y-2">
+                <label class="inline-flex flex-wrap items-center gap-2 text-sm font-bold" for="orden-biblioteca">
+                    Ordenar por
+                    <select id="orden-biblioteca" autocomplete="off" class="rounded-xl border p-2 bg-white dark:bg-gray-800 dark:text-white">
+                        <option value="actividad">Actividad más reciente</option>
+                        <option value="ingreso-reciente">Ingreso más reciente</option>
+                        <option value="ingreso-antiguo">Ingreso más antiguo</option>
+                    </select>
+                </label>
+                <p class="text-sm text-gray-500 dark:text-gray-400">Al guardar un cambio de capítulo se activa «Actividad más reciente».</p>
+                <p id="aviso-fecha-ingreso" class="text-sm text-gray-500 dark:text-gray-400" hidden>Los títulos sin fecha de ingreso aparecen al final, por actividad.</p>
+            </div>
         </div>
 
         <div id="gallery-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
@@ -59,10 +71,13 @@
         </div>
     </main>
 
+    <script src="orden-biblioteca.js"></script>
     <script>
         const API_URL = "https://gestormam.onrender.com";
         const USER_ID = localStorage.getItem('user_id');
         let totalContenido = [];
+        let categoriaActual = 'todos';
+        configurarOrdenBiblioteca(USER_ID, buscarEnBiblioteca, cargarTodo);
 
         window.onload = () => {
             if (!USER_ID) window.location.href = 'login.html';
@@ -72,9 +87,10 @@
         async function cargarTodo() {
             try {
                 const res = await fetch(`${API_URL}/media/usuario/${USER_ID}`);
+                if (!res.ok) throw new Error("No se pudo cargar la biblioteca");
                 const data = await res.json();
                 totalContenido = data.datos;
-                renderizar(totalContenido);
+                buscarEnBiblioteca();
             } catch (e) { console.error(e); }
         }
 
@@ -120,14 +136,16 @@
                 const active = btn.getAttribute('data-type') === tipo;
                 btn.className = active ? "tab-btn px-5 py-2 rounded-xl text-[9px] font-black uppercase transition-all bg-blue-600 text-white shadow-lg" : "tab-btn px-5 py-2 rounded-xl text-[9px] font-black uppercase text-slate-500";
             });
-            const filtrados = tipo === 'todos' ? totalContenido : totalContenido.filter(i => i.media_type === tipo);
-            renderizar(filtrados);
+            categoriaActual = tipo;
+            buscarEnBiblioteca();
         }
 
         function buscarEnBiblioteca() {
             const q = document.getElementById('search-input').value.toLowerCase();
-            const filtrados = totalContenido.filter(i => i.title.toLowerCase().includes(q));
-            renderizar(filtrados);
+            const filtrados = totalContenido.filter(item =>
+                (categoriaActual === 'todos' || item.media_type === categoriaActual) && item.title.toLowerCase().includes(q)
+            );
+            renderizar(ordenarBiblioteca(filtrados));
         }
     </script>
 </body>
